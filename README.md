@@ -7,19 +7,28 @@ The Drink Suggester (or BiritAI) is a web application that allows users to input
 ```
 drink-suggester
 ├── src
-│   ├── app.py          # Main entry point of the application
+│   ├── app.py                    # Flask app and API routes
+│   ├── models.py                 # SQLAlchemy Drink model (SQLite)
 │   ├── database
-│   │   └── drinks.csv  # Dataset of drinks and their ingredients
+│   │   ├── drinks_list.csv       # Drinks and ingredients loaded into the DB on first run
+│   │   ├── drinks_list_full.csv  # Drinks with original measures, recipe, garnish and glass
+│   │   └── flavor_map.json       # Ingredient keywords per flavor, used for flavor profiles
+│   ├── templates
+│   │   └── index.html            # Web UI
 │   └── utils
-│       └── suggest.py  # Function to suggest drinks based on ingredients
-├── requirements.txt     # List of dependencies
-└── README.md            # Project documentation
+│       ├── suggest.py            # Matching, autocorrect, exact match and "what to add next"
+│       └── prepare_data.py       # Offline script that builds drinks_list_full.csv
+├── Dockerfile
+├── requirements.txt              # Runtime dependencies (pinned)
+└── README.md
 ```
+
+The SQLite database is created at `instance/drinks.db` and filled from `drinks_list.csv` the first time the app gets a request.
 
 ## Setup Instructions
 1. Clone the repository:
    ```
-   git clone https://github.com/yourusername/drink-suggester.git
+   git clone https://github.com/xavier-joao/drink-suggester.git
    cd drink-suggester
    ```
 
@@ -28,9 +37,9 @@ drink-suggester
    pip install -r requirements.txt
    ```
 
-3. Run the application:
+3. Run the application from the repository root:
    ```
-   python src/app.py
+   python -m src.app
    ```
 
 4. Access the web application in your browser at `http://localhost:5000`.
@@ -48,6 +57,14 @@ drink-suggester
    ```
 
 3. Access the web application at [http://localhost:5000](http://localhost:5000).
+
+### Rebuilding `drinks_list_full.csv` (optional)
+
+`src/utils/prepare_data.py` merges `drinks_list.csv` with the [erwanlc/cocktails_recipe](https://huggingface.co/datasets/erwanlc/cocktails_recipe) dataset. It is not needed to run the app, so its extra dependency is not in `requirements.txt`:
+```
+pip install datasets
+python src/utils/prepare_data.py
+```
 
 ## Usage
 To get drink suggestions:
