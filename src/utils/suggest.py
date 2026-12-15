@@ -1,79 +1,76 @@
-import pandas as pd
-import random
-import re
-import unicodedata
-import json
-import os
-import numpy as np
-import logging
-from rapidfuzz import fuzz, process, utils
-from sklearn.feature_extraction.text import CountVectorizer
-from sklearn.linear_model import LogisticRegression
+"""Drink matching engine.
 
-MIN_INGREDIENT_SCORE = 80
-FINAL_SIMILARITY_THRESHOLD = 0.5
-AUTOCORRECT_THRESHOLD = 60
+Ingredients are compared by their standard names (see canonical.py). Each
+ingredient is weighted by how rare it is across all drinks (IDF), so sharing
+green Chartreuse with a drink says much more than sharing lime juice.
+"""
+import json
+import logging
+import math
+import os
+import re
+from collections import defaultdict
+
+from rapidfuzz import fuzz, process
+
+from collections import Counter
+
+from src.utils.canonical import FAMILIES, USER_ALIASES, _plain, canonical, expand
+
+AUTOCORRECT_THRESHOLD = 75   # rapidfuzz ratio needed to fix a typo
+MIN_SIMILARITY = 0.3         # results below this are not shown
+MAX_RESULTS = 30
 
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
-if not logger.handlers:
-    handler = logging.StreamHandler()
-    formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
-    handler.setFormatter(formatter)
-    logger.addHandler(handler)
+
 
 class DrinkRecommender:
     _instance = None
 
     def __new__(cls):
         if cls._instance is None:
-            cls._instance = super(DrinkRecommender, cls).__new__(cls)
+            cls._instance = super().__new__(cls)
             cls._instance.initialized = False
         return cls._instance
 
     def __init__(self):
         if self.initialized:
             return
-        
         self.script_dir = os.path.dirname(os.path.abspath(__file__))
         self.flavor_map = {}
         self.drinks_data = []
-        self.clf = None
-        self.vectorizer = None
         self.all_ingredients = set()
         self.inverted_index = {}
+        self.idf = {}
         self.vocab_list = []
+        self.aliases = {}
         self.initialized = False
 
     def ensure_loaded(self):
         if self.initialized:
             return
-
-        self.flavor_map = self._load_flavor_map()
+        self.flavor_map = self._load_json('flavor_map.json')
+        self.aliases = self._load_json('ingredient_aliases.json')
+        self.aliases.update(USER_ALIASES)
         self.drinks_data = self._load_drinks_from_db()
-        self.clf, self.vectorizer = self._train_classifier(self.drinks_data)
-        
-        self.all_ingredients = set()
-        self.inverted_index = {}
-        
+
+        self.inverted_index = defaultdict(set)
         for idx, drink in enumerate(self.drinks_data):
-            norm_ingredients = [self.normalize_text(i) for i in drink['ingredients']]
-            drink['norm_ingredients'] = norm_ingredients
-            drink['norm_set'] = set(norm_ingredients)
-            
-            for ing in norm_ingredients:
-                self.all_ingredients.add(ing)
-                if ing not in self.inverted_index:
-                    self.inverted_index[ing] = set()
+            drink['norm_set'] = set(drink['ingredients'])
+            for ing in drink['norm_set']:
                 self.inverted_index[ing].add(idx)
-        
-        self.vocab_list = sorted(list(self.all_ingredients))
+        self.all_ingredients = set(self.inverted_index)
+        n = max(len(self.drinks_data), 1)
+        self.idf = {ing: math.log(n / len(ids)) + 0.1 for ing, ids in self.inverted_index.items()}
+        self.vocab_list = sorted(self.all_ingredients)
+        self.aliases = {k: v for k, v in self.aliases.items() if v in self.all_ingredients}
+        self._alias_keys = list(self.aliases)
         self.initialized = True
 
-    def _load_flavor_map(self):
-        json_path = os.path.join(self.script_dir, '..', 'database', 'flavor_map.json')
+    def _load_json(self, filename):
+        path = os.path.join(self.script_dir, '..', 'database', filename)
         try:
-            with open(json_path, 'r') as f:
+            with open(path, 'r', encoding='utf-8') as f:
                 return json.load(f)
         except FileNotFoundError:
             return {}
@@ -81,309 +78,243 @@ class DrinkRecommender:
     def _load_drinks_from_db(self):
         from src.models import Drink
         try:
-            drinks = Drink.query.all()
-            if not drinks:
-                return []
-            return [{'name': d.name, 'ingredients': d.ingredients.split(', ')} for d in drinks]
-        except Exception:
+            return [{
+                'name': d.name,
+                'ingredients': [i.strip() for i in d.ingredients.split(',') if i.strip()],
+                'recipe': d.recipe or '',
+                'garnish': d.garnish or '',
+                'glass': d.glass or '',
+            } for d in Drink.query.all()]
+        except Exception as e:
+            logger.error(f"Could not load drinks: {e}")
             return []
 
-    def _train_classifier(self, drinks_data):
-        if not drinks_data:
-            return LogisticRegression(), CountVectorizer()
-        
-        positives = [', '.join(d['ingredients']) for d in drinks_data]
-        all_ings = list(set(ing for d in drinks_data for ing in d['ingredients']))
-        negatives = []
-        existing_combos = set(positives)
-        
-        target_neg = len(positives)
-        attempts = 0
-        while len(negatives) < target_neg and attempts < target_neg * 5:
-            attempts += 1
-            k = random.randint(2, 5)
-            sample = ', '.join(sorted(random.sample(all_ings, min(k, len(all_ings)))))
-            if sample not in existing_combos:
-                negatives.append(sample)
-        
-        X = positives + negatives
-        y = [1] * len(positives) + [0] * len(negatives)
-        
-        vectorizer = CountVectorizer(tokenizer=lambda x: x.split(', '), token_pattern=None)
-        X_vec = vectorizer.fit_transform(X)
-        clf = LogisticRegression(max_iter=500, C=1.0, solver='liblinear')
-        clf.fit(X_vec, y)
-        return clf, vectorizer
+    def weight(self, ing):
+        if ing in self.idf:
+            return self.idf[ing]
+        members = [self.idf[m] for m in FAMILIES.get(ing, ()) if m in self.idf]
+        return min(members) if members else max(self.idf.values(), default=1.0)
 
-    def normalize_text(self, text):
-        if not isinstance(text, str): return ""
-        text = re.sub(r'\s*\([^)]*\)', '', text).strip()
-        nfkd = unicodedata.normalize('NFKD', text)
-        return ''.join([c for c in nfkd if not unicodedata.combining(c)]).lower()
+    def resolve(self, raw):
+        """Map what a user typed to a known ingredient.
 
-    def predict_prob(self, ingredients):
+        Returns (standard_name, score, kind): kind is 'exact', 'alias' (a brand or
+        synonym, e.g. "cointreau"), 'brand' (a word found inside known brand names,
+        e.g. "tanqueray"), 'typo' (fuzzy fix) or 'unknown'.
+        """
         self.ensure_loaded()
-        if not ingredients: return 0.0
-        try:
-            guess_str = ', '.join(sorted(ingredients))
-            vec = self.vectorizer.transform([guess_str])
-            return self.clf.predict_proba(vec)[0][1]
-        except Exception:
-            return 0.0
+        plain = _plain(raw)
+        if plain in self.all_ingredients or plain in FAMILIES:
+            return plain, 100, 'exact'
+        if plain in self.aliases:
+            return self.aliases[plain], 95, 'alias'
+        std = canonical(raw)
+        if std in self.all_ingredients:
+            return std, 95, 'alias'
+        # A bare brand ("tanqueray") that appears inside known names ("tanqueray no. ten gin")
+        if len(plain) >= 4:
+            votes = Counter(v for k, v in self.aliases.items() if re.search(rf"\b{re.escape(plain)}\b", k))
+            if votes:
+                std, n = votes.most_common(1)[0]
+                if n / sum(votes.values()) >= 0.66:
+                    return std, 95, 'brand'
+        hit = process.extractOne(plain, self.vocab_list, scorer=fuzz.ratio,
+                                 score_cutoff=AUTOCORRECT_THRESHOLD)
+        if hit:
+            return hit[0], round(hit[1]), 'typo'
+        hit = process.extractOne(plain, self._alias_keys, scorer=fuzz.ratio,
+                                 score_cutoff=AUTOCORRECT_THRESHOLD + 5)
+        if hit:
+            return self.aliases[hit[0]], round(hit[1]), 'typo'
+        return plain, 0, 'unknown'
+
 
 engine = DrinkRecommender()
 
-def normalize_ingredients(ingredients):
-    return [engine.normalize_text(i) for i in ingredients]
 
-def autocorrect_input(user_ingredients):
+def resolve_user_ingredients(user_ingredients):
+    """Standardize user input. Returns (names, typed_by_name, scores, corrections)."""
     engine.ensure_loaded()
-    norm_user_ingredients = normalize_ingredients(user_ingredients)
-    best_guess = []
-    corrections = []
-    
-    vocab = engine.vocab_list
-    vocab_set = engine.all_ingredients
-    
-    for orig in norm_user_ingredients:
-        if orig in vocab_set:
-            best_guess.append(orig)
+    names, typed, scores, corrections = [], {}, {}, []
+    for raw in user_ingredients:
+        std, score, kind = engine.resolve(raw)
+        if not std or std in names:
             continue
-            
-        res = process.extractOne(orig, vocab, scorer=fuzz.ratio, score_cutoff=AUTOCORRECT_THRESHOLD)
-        
-        if res:
-            match, score, _ = res
-            if match != orig and match not in best_guess:
-                best_guess.append(match)
-                corrections.append({'original': orig, 'corrected': match, 'score': score})
-            else:
-                best_guess.append(orig)
-        else:
-            best_guess.append(orig)
-            
-    return best_guess, corrections
+        names.append(std)
+        typed[std] = raw
+        scores[std] = score
+        if kind == 'typo':
+            corrections.append({'original': raw, 'corrected': std, 'score': score})
+    return names, typed, scores, corrections
 
-def calculate_drink_matches(search_ingredients, user_inputs_map=None):
-    engine.ensure_loaded()
-    if not search_ingredients:
-        return []
 
-    candidate_indices = set()
-    expanded_search_ingredients = set(search_ingredients)
-    
-    for db_ing in engine.vocab_list:
-        for search_ing in search_ingredients:
-            if search_ing in db_ing or db_ing in search_ing: 
-                 if fuzz.ratio(search_ing, db_ing) > 60:
-                    expanded_search_ingredients.add(db_ing)
-                    if db_ing in engine.inverted_index:
-                        candidate_indices.update(engine.inverted_index[db_ing])
+def _weighted(items):
+    return sum(engine.weight(i) for i in items)
 
-    if not candidate_indices:
-        return []
 
-    results = []
-    
-    for idx in candidate_indices:
-        drink = engine.drinks_data[idx]
-        drink_ingredients = drink['norm_set']
-        
-        matches = list(drink_ingredients.intersection(expanded_search_ingredients))
-        if not matches:
-            continue
-            
-        num_matched = len(matches)
-        match_details = []
-        total_score = 0
-        
-        for matched_ing in matches:
-            best_u_ing = None
-            best_u_score = 0
-            
-            for u_ing in search_ingredients:
-                s = fuzz.ratio(u_ing, matched_ing)
-                if s > best_u_score:
-                    best_u_score = s
-                    best_u_ing = u_ing
-            
-            original_text = None
-            if user_inputs_map and best_u_ing in user_inputs_map:
-                original_text = user_inputs_map[best_u_ing]
+def _source(ing, user_names):
+    """Which of the user's ingredients covers a drink ingredient (directly or by family)."""
+    if ing in user_names:
+        return ing
+    for u in user_names:
+        if ing in expand([u]):
+            return u
+    return None
 
-            match_details.append({
-                'user_ingredient': best_u_ing,
-                'matched_ingredient': matched_matched_ing_display_name(idx, matched_ing),
-                'original_user_ingredient': original_text,
-                'score': best_u_score
-            })
-            total_score += best_u_score
 
-        avg_score = total_score / num_matched if num_matched > 0 else 0
-        match_ratio = num_matched / len(search_ingredients)
-        final_similarity = (avg_score / 100) * match_ratio
-
-        if final_similarity >= FINAL_SIMILARITY_THRESHOLD:
-            # --- NEW: Calculate Flavors for this drink ---
-            flavors = flavor_probabilities(drink['ingredients'])
-            
-            results.append({
-                'name': drink['name'],
-                'ingredients': drink['ingredients'],
-                'similarity': round(final_similarity, 4),
-                'ingredient_matches': match_details,
-                'flavors': flavors # <--- Added this line
-            })
-
-    results.sort(key=lambda x: x['similarity'], reverse=True)
-    return results[:20]
-
-def matched_matched_ing_display_name(drink_idx, norm_name):
-    engine.ensure_loaded()
-    drink = engine.drinks_data[drink_idx]
-    for raw_ing in drink['ingredients']:
-        if engine.normalize_text(raw_ing) == norm_name:
-            return raw_ing
-    return norm_name
-
-def get_drink_recommendations(user_ingredients):
-    engine.ensure_loaded()
-    best_guess, corrections = autocorrect_input(user_ingredients)
-    correction_map = {c['corrected']: c['original'] for c in corrections}
-    prob = engine.predict_prob(best_guess)
-    results = calculate_drink_matches(best_guess, correction_map)
-    
+def _drink_result(idx, user_names, typed=None, scores=None, similarity=1.0):
+    drink = engine.drinks_data[idx]
+    user_set = expand(user_names)
+    have = [i for i in drink['ingredients'] if i in user_set]
+    missing = [i for i in drink['ingredients'] if i not in user_set]
+    matches = []
+    for ing in have:
+        src = _source(ing, user_names) or ing
+        raw = (typed or {}).get(src, src)
+        score = (scores or {}).get(src, 100)
+        matches.append({
+            'user_ingredient': raw,
+            'matched_ingredient': ing,
+            'original_user_ingredient': None,
+            'score': score,
+        })
     return {
-        'probability': round(float(prob), 4),
-        'similar_drinks': results,
-        'best_guess': best_guess,
-        'corrections': corrections
+        'name': drink['name'],
+        'ingredients': drink['ingredients'],
+        'similarity': round(similarity, 4),
+        'ingredient_matches': matches,
+        'missing_ingredients': missing,
+        'missing_count': len(missing),
+        'recipe': drink['recipe'],
+        'garnish': drink['garnish'],
+        'glass': drink['glass'],
+        'flavors': flavor_probabilities(drink['ingredients']),
     }
 
-def get_exact_match_drinks(user_ingredients):
+
+def _candidates(user_names):
+    ids = set()
+    for ing in expand(user_names):
+        ids |= engine.inverted_index.get(ing, set())
+    return ids
+
+
+def _summary(results):
+    return {
+        'can_make': sum(1 for r in results if r['missing_count'] == 0),
+        'missing_one': sum(1 for r in results if r['missing_count'] == 1),
+    }
+
+
+def get_drink_recommendations(user_ingredients):
+    """Rank drinks by how much of each drink you have and how much of your bar it uses."""
     engine.ensure_loaded()
-    best_guess, _ = autocorrect_input(user_ingredients)
-    user_ing_set = set(best_guess)
-    
-    if not user_ing_set:
-        return {'probability': 0.0, 'similar_drinks': []}
+    names, typed, scores, corrections = resolve_user_ingredients(user_ingredients)
+    user_set = expand(names)
+    user_weight = _weighted(names) or 1.0
 
-    exact_matches = []
-    
-    for idx, drink in enumerate(engine.drinks_data):
-        drink_ing_set = drink['norm_set']
-        
-        if drink_ing_set and drink_ing_set.issubset(user_ing_set):
-            
-            flavors = flavor_probabilities(drink['ingredients'])
-            
-            matches = []
-            for ing in drink_ing_set:
-                matches.append({
-                    'user_ingredient': ing,
-                    'matched_ingredient': matched_matched_ing_display_name(idx, ing),
-                    'score': 100,
-                    'original_user_ingredient': None
-                })
+    scored = []
+    for idx in _candidates(names):
+        d = engine.drinks_data[idx]['norm_set']
+        have = d & user_set
+        used = {_source(i, names) for i in have}
+        coverage = _weighted(have) / (_weighted(d) or 1.0)   # how much of the drink you have
+        use = _weighted(used) / user_weight                   # how much of your bar it uses
+        similarity = 0.75 * coverage + 0.25 * use
+        if similarity >= MIN_SIMILARITY:
+            scored.append((similarity, -len(d - user_set), idx))
+    scored.sort(reverse=True)
 
-            match_ratio = len(drink_ing_set) / len(user_ing_set)
-            
-            exact_matches.append({
-                'name': drink['name'],
-                'ingredients': drink['ingredients'],
-                'similarity': round(match_ratio, 4),
-                'ingredient_matches': matches,
-                'flavors': flavors 
-            })
-            
-    exact_matches.sort(key=lambda x: len(x['ingredients']), reverse=True)
-    
-    return {'probability': 0.0, 'similar_drinks': exact_matches}
+    results = [_drink_result(idx, names, typed, scores, sim)
+               for sim, _, idx in scored[:MAX_RESULTS]]
+    return {
+        'similar_drinks': results,
+        'summary': _summary(results),
+        'best_guess': names,
+        'corrections': corrections,
+    }
+
+
+def get_exact_match_drinks(user_ingredients):
+    """Drinks you can make with nothing but what you listed."""
+    engine.ensure_loaded()
+    names, typed, scores, corrections = resolve_user_ingredients(user_ingredients)
+    user_set = expand(names)
+    ids = [idx for idx in _candidates(names)
+           if engine.drinks_data[idx]['norm_set'] <= user_set]
+    ids.sort(key=lambda i: (-len(engine.drinks_data[i]['norm_set']),
+                            -_weighted(engine.drinks_data[i]['norm_set'])))
+    results = [_drink_result(idx, names, typed, scores,
+                             len(engine.drinks_data[idx]['norm_set']) / max(len(names), 1))
+               for idx in ids]
+    return {
+        'similar_drinks': results,
+        'summary': _summary(results),
+        'best_guess': names,
+        'corrections': corrections,
+    }
+
 
 def suggest_next_ingredient(current_ingredients, top_n=5):
+    """Rank ingredients by how many new drinks they would let you make.
+
+    Adding X counts fully for every drink where X is the only thing missing;
+    drinks that would then be one or two ingredients away only break ties.
+    """
     engine.ensure_loaded()
-    best_guess, _ = autocorrect_input(current_ingredients)
-    current_set = set(best_guess)
+    names, typed, scores, _ = resolve_user_ingredients(current_ingredients)
+    user_set = expand(names)
 
-    compatible_indices = []
-    for idx, drink in enumerate(engine.drinks_data):
-        if current_set.issubset(drink['norm_set']):
-            compatible_indices.append(idx)
+    unlocks = defaultdict(list)
+    near = defaultdict(float)
+    near_ids = defaultdict(list)
+    for idx in _candidates(names):
+        missing = engine.drinks_data[idx]['norm_set'] - user_set
+        if len(missing) == 1:
+            unlocks[next(iter(missing))].append(idx)
+        elif len(missing) in (2, 3):
+            share = 0.35 if len(missing) == 2 else 0.1
+            for ing in missing:
+                near[ing] += share
+                near_ids[ing].append(idx)
 
-    if not compatible_indices:
-        for idx, drink in enumerate(engine.drinks_data):
-            if not current_set.isdisjoint(drink['norm_set']):
-                compatible_indices.append(idx)
-
-    ingredient_counts = {}
-    for idx in compatible_indices:
-        drink = engine.drinks_data[idx]
-        missing = drink['norm_set'] - current_set
-        for ing in missing:
-            if ing not in ingredient_counts:
-                ingredient_counts[ing] = {'count': 0, 'indices': []}
-            ingredient_counts[ing]['count'] += 1
-            ingredient_counts[ing]['indices'].append(idx)
-
-    sorted_suggestions = sorted(ingredient_counts.items(), key=lambda x: x[1]['count'], reverse=True)
+    # Drinks you could make right away count most; near misses break ties.
+    raw = {ing: len(unlocks.get(ing, [])) + 0.1 * near.get(ing, 0.0)
+           for ing in set(unlocks) | set(near)}
+    if not raw:
+        return []
+    top = max(raw.values())
+    ranked = sorted(raw, key=lambda i: raw[i], reverse=True)[:top_n]
 
     results = []
-    for norm_ing, data in sorted_suggestions[:top_n]:
-        display_name = norm_ing
-        if data['indices']:
-            display_name = matched_matched_ing_display_name(data['indices'][0], norm_ing)
-
-        example_drinks = []
-        for idx in data['indices'][:5]:
-            d = engine.drinks_data[idx]
-            flavors = flavor_probabilities(d['ingredients'])
-            
-            matches = []
-            for existing in current_set:
-                matches.append({
-                    'user_ingredient': existing,
-                    'matched_ingredient': matched_matched_ing_display_name(idx, existing),
-                    'score': 100
-                })
-            
-            matches.append({
-                'user_ingredient': display_name,
-                'matched_ingredient': matched_matched_ing_display_name(idx, norm_ing),
-                'score': 100,
-                'original_user_ingredient': "(Suggested)"
-            })
-
-            example_drinks.append({
-                'name': d['name'],
-                'ingredients': d['ingredients'],
-                'similarity': 1.0,
-                'ingredient_matches': matches,
-                'flavors': flavors
-            })
-
-        total_found = len(compatible_indices)
-        score = data['count'] / total_found if total_found > 0 else 0
-
+    for ing in ranked:
+        ids = unlocks.get(ing) or near_ids.get(ing, [])
+        with_it = names + [ing]
+        example = [_drink_result(idx, with_it, typed, scores,
+                                 _weighted(engine.drinks_data[idx]['norm_set'] & expand(with_it))
+                                 / (_weighted(engine.drinks_data[idx]['norm_set']) or 1.0))
+                   for idx in ids[:5]]
+        for drink in example:
+            for m in drink['ingredient_matches']:
+                if m['matched_ingredient'] == ing:
+                    m['original_user_ingredient'] = '(Suggested)'
         results.append({
-            'ingredient': display_name,
-            'score': round(score, 2),
-            'matching_drinks': example_drinks
+            'ingredient': ing,
+            'score': round(raw[ing] / top, 2),
+            'unlocks': len(unlocks.get(ing, [])),
+            'matching_drinks': example,
         })
-
     return results
+
 
 def flavor_probabilities(ingredients):
     engine.ensure_loaded()
-    norm_ingredients = normalize_ingredients(ingredients)
-    flavor_counts = {flavor: 0 for flavor in engine.flavor_map}
-    for ingr in norm_ingredients:
-        for flavor, flavor_ings in engine.flavor_map.items():
-            if any(f in ingr for f in flavor_ings):
-                flavor_counts[flavor] += 1
-    total = sum(flavor_counts.values())
+    counts = {flavor: 0 for flavor in engine.flavor_map}
+    for ing in ingredients:
+        for flavor, members in engine.flavor_map.items():
+            if ing in members:
+                counts[flavor] += 1
+    total = sum(counts.values())
     if total == 0:
         return {flavor: 0.0 for flavor in engine.flavor_map}
-    return {flavor: round(count / total, 3) for flavor, count in flavor_counts.items()}
-
-def predict_drink(ingredients, clf=None, vectorizer=None):
-    return engine.predict_prob(ingredients)
+    return {flavor: round(c / total, 3) for flavor, c in counts.items()}
