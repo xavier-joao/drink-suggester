@@ -62,17 +62,20 @@ def init_db():
                 _db_initialized = True
                 return
             
-            batch_size = 100
-            for i in range(0, len(drinks_df), batch_size):
-                batch = drinks_df.iloc[i:i+batch_size]
-                for _, row in batch.iterrows():
-                    drink = Drink(
-                        name=row['name'],
-                        ingredients=row['ingredients']
-                    )
-                    db.session.add(drink)
-                db.session.commit()
-                logger.info(f"Inserted batch {i//batch_size + 1} ({min(i+batch_size, len(drinks_df))}/{len(drinks_df)} drinks)")
+            # Drink names must be unique in the DB. Drop exact duplicate rows, and
+            # keep different recipes that share a name as "name (2)", "name (3)"...
+            # A single duplicate used to abort the load and leave most drinks out.
+            drinks_df = drinks_df.dropna(subset=['name', 'ingredients'])
+            drinks_df = drinks_df.drop_duplicates(subset=['name', 'ingredients'])
+            variant = drinks_df.groupby('name').cumcount()
+            drinks_df.loc[variant > 0, 'name'] = (
+                drinks_df.loc[variant > 0, 'name'] + ' (' + (variant[variant > 0] + 1).astype(str) + ')'
+            )
+
+            db.session.bulk_insert_mappings(
+                Drink, drinks_df[['name', 'ingredients']].to_dict('records')
+            )
+            db.session.commit()
             
             final_count = Drink.query.count()
             logger.info(f"Successfully loaded all {final_count} drinks into database")
