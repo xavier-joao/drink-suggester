@@ -317,6 +317,13 @@
         }
         .next-drink-row:last-child { border-bottom: none; }
 
+        /* Layout helpers. Display lives in classes because Alpine's x-show
+           removes an inline "display" when it shows an element. */
+        .stack-24 { display: flex; flex-direction: column; gap: 24px; }
+        .stack-16 { display: flex; flex-direction: column; gap: 16px; }
+        .filter-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 16px; }
+        .flavor-row { display: flex; align-items: center; gap: 8px; }
+
         /* Results summary */
         .summary-badge {
             display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -708,7 +715,7 @@
     <div class="page-body">
 
         <!-- ── SEARCH TAB ── -->
-        <div x-show="tab === 'search'" style="display: flex; flex-direction: column; gap: 24px;">
+        <div x-show="tab === 'search'" class="stack-24">
 
             <!-- Input panel -->
             <section class="surface-card">
@@ -915,7 +922,7 @@
                 </div>
 
                 <!-- How the description was understood -->
-                <div x-show="resultMode === 'describe' && nlFilters" style="margin-bottom: 16px; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                <div x-show="resultMode === 'describe' && nlFilters" class="filter-row">
                     <span style="font-size: 12px; color: var(--muted); margin-right: 4px;">Understood as:</span>
                     <template x-if="nlFilters && nlFilters.like"><span class="filter-chip" x-text="'like a ' + nlFilters.like"></span></template>
                     <template x-for="i in (nlFilters ? nlFilters.include : [])" :key="'inc-' + i"><span class="filter-chip" style="color:#7DD4A0;" x-text="'with ' + i"></span></template>
@@ -993,7 +1000,7 @@
                                 <p style="font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px;">Flavor profile</p>
                                 <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 6px 24px;">
                                     <template x-for="(score, flavor) in drink.flavors" :key="flavor">
-                                        <div x-show="score > 0.05" style="display:flex; align-items:center; gap: 8px;">
+                                        <div x-show="score > 0.05" class="flavor-row">
                                             <span style="font-size: 11px; text-transform: capitalize; color: var(--muted); width: 52px; flex-shrink:0;" x-text="flavor"></span>
                                             <div style="flex:1; height:4px; background:rgba(255,255,255,0.07); border-radius:999px; overflow:hidden;">
                                                 <div style="height:100%; border-radius:999px; transition: width 0.4s ease;"
@@ -1032,7 +1039,7 @@
         </div>
 
         <!-- ── SAVED TAB ── -->
-        <div x-show="tab === 'bookmarks'" x-cloak style="display: flex; flex-direction: column; gap: 16px;">
+        <div x-show="tab === 'bookmarks'" x-cloak class="stack-16">
             <div style="display:flex; align-items:flex-end; justify-content:space-between; gap:12px; flex-wrap:wrap;">
                 <div>
                     <h2 class="display-font" style="font-size: 26px; color: var(--cream);">Saved drinks</h2>
