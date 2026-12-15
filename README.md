@@ -6,7 +6,7 @@ The Drink Suggester (or BiritAI) is a web application that allows users to input
 What it does:
 - **Your bar:** list what you have and see what you can make now, what you're one ingredient away from, and how to make each drink (recipe, glass, garnish).
 - **Suggest next:** the ingredients that would unlock the most new drinks.
-- **Describe it:** search in plain words, e.g. "something fruity and light with gin, no egg" or "like a negroni but lighter".
+- **Describe it:** search in plain words, e.g. "something fruity and light with gin, no egg" or "like a negroni but lighter". It runs entirely in the app, with no external service or API key.
 
 ## Project Structure
 ```
@@ -25,7 +25,7 @@ drink-suggester
 │   └── utils
 │       ├── canonical.py          # Maps brands, variants and typing to standard ingredient names
 │       ├── suggest.py            # Matching, exact match and "what to add next"
-│       ├── nl_search.py          # Free-text search (Claude if configured, keywords otherwise)
+│       ├── nl_search.py          # Free-text search (keyword parser, no API needed)
 │       ├── build_clean_data.py   # Rebuilds drinks_clean.csv and ingredient_aliases.json
 │       └── prepare_data.py       # Offline script that builds drinks_list_full.csv
 ├── Dockerfile
@@ -60,14 +60,6 @@ The SQLite database is created at `instance/drinks_v2.db` and filled from `drink
 
 4. Access the web application in your browser at `http://localhost:5000`.
 
-### Optional: smarter free-text search with Claude
-Set an Anthropic API key and "Describe it" will use Claude to read the request, which copes with loose phrasing ("a summery tiki thing", "margarita-ish, not too sweet"). Claude only turns the text into filters; the drinks always come from the app's own data.
-```
-export ANTHROPIC_API_KEY=sk-ant-...
-export ANTHROPIC_MODEL=claude-haiku-5-5   # optional, this is the default
-```
-Without a key (or if the call fails) a built-in keyword parser is used, so the feature works either way. On Render, add the key under the service's Environment settings.
-
 ## Running with Docker
 
 1. Build the Docker image:
@@ -75,7 +67,7 @@ Without a key (or if the call fails) a built-in keyword parser is used, so the f
    docker build -t drink-suggester .
    ```
 
-2. Run the container (add `-e ANTHROPIC_API_KEY=...` to enable Claude):
+2. Run the container:
    ```
    docker run -p 5000:5000 drink-suggester
    ```
@@ -150,7 +142,7 @@ curl -X POST http://localhost:5000/search \
   -H "Content-Type: application/json" \
   -d '{"query": "like a negroni but lighter"}'
 ```
-Returns the `filters` it understood (`include`, `exclude`, `flavors`, `strength`, `like`, `source`: `llm` or `keywords`) and the matching `similar_drinks`.
+Returns the `filters` it understood (`include`, `exclude`, `flavors`, `strength`, `like`) and the matching `similar_drinks`.
 
 ### `GET /ingredients`
 The list of standard ingredient names, used for autocomplete.

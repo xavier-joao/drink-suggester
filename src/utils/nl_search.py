@@ -1,23 +1,15 @@
 """Free-text drink search: "something fruity and light with gin, no egg".
 
 The query is turned into filters (ingredients to include or avoid, flavors,
-strength) and the drinks are then ranked by the app's own data, so every
-result is a real recipe.
-
-If ANTHROPIC_API_KEY is set, Claude reads the query, which handles loose
-phrasing ("a summery tiki thing", "like a negroni but less bitter").
-Without a key, or if the call fails, a keyword parser is used instead.
+strength, a drink it should be like) with a keyword parser, and the drinks are
+then ranked by the app's own data, so every result is a real recipe. No external
+service or API key is needed.
 """
-import logging
-import os
 import re
 
 from src.utils.canonical import _plain, expand
 from src.utils.suggest import _drink_result, _weighted, engine, flavor_probabilities
 
-logger = logging.getLogger(__name__)
-
-MODEL = os.environ.get('ANTHROPIC_MODEL', 'claude-haiku-5-5')
 MAX_RESULTS = 20
 
 FLAVOR_WORDS = {
@@ -168,77 +160,6 @@ def parse_locally(query):
         'strength': strengths[0] if strengths else 'any',
         'hints': hints,
         'like': like,
-        'source': 'keywords',
-    }
-
-
-def parse_with_llm(query):
-    """Ask Claude to turn the query into filters. Returns None if unavailable."""
-    if not os.environ.get('ANTHROPIC_API_KEY'):
-        return None
-    try:
-        import anthropic
-    except ImportError:
-        return None
-
-    tool = {
-        'name': 'set_filters',
-        'description': 'Filters for searching a cocktail database.',
-        'input_schema': {
-            'type': 'object',
-            'properties': {
-                'include': {'type': 'array', 'items': {'type': 'string'},
-                            'description': 'Ingredients the drink should contain, using names from the list.'},
-                'exclude': {'type': 'array', 'items': {'type': 'string'},
-                            'description': 'Ingredients to avoid, using names from the list.'},
-                'flavors': {'type': 'array', 'items': {'type': 'string', 'enum': sorted(engine.flavor_map)}},
-                'strength': {'type': 'string', 'enum': ['light', 'medium', 'strong', 'any']},
-                'hints': {'type': 'array', 'items': {'type': 'string'},
-                          'description': 'Nice-to-have ingredients that fit the mood (e.g. tropical -> pineapple juice).'},
-            },
-            'required': ['include', 'exclude', 'flavors', 'strength'],
-        },
-    }
-    system = (
-        "You turn a request for a cocktail into search filters. Use only ingredient names "
-        "from this list, picking the closest one (e.g. 'Cointreau' -> 'orange liqueur'). "
-        "If they name a classic drink, include its key ingredients. Leave a field empty "
-        "when the request says nothing about it.\n\nIngredients: " + ', '.join(engine.vocab_list)
-    )
-    try:
-        client = anthropic.Anthropic(timeout=15.0)
-        msg = client.messages.create(
-            model=MODEL,
-            max_tokens=400,
-            system=system,
-            tools=[tool],
-            tool_choice={'type': 'tool', 'name': 'set_filters'},
-            messages=[{'role': 'user', 'content': query}],
-        )
-        args = next(b.input for b in msg.content if getattr(b, 'type', '') == 'tool_use')
-    except Exception as e:
-        logger.warning(f"LLM parse failed, falling back to keywords: {e}")
-        return None
-
-    def known(names):
-        out = []
-        for n in names or []:
-            std, _, kind = engine.resolve(n)
-            if kind != 'unknown' and std not in out:
-                out.append(std)
-        return out
-
-    flavors = [f for f in args.get('flavors', []) if f in engine.flavor_map]
-    strength = args.get('strength') if args.get('strength') in ('light', 'medium', 'strong') else 'any'
-    exclude = known(args.get('exclude'))
-    return {
-        'include': [i for i in known(args.get('include')) if i not in exclude],
-        'exclude': exclude,
-        'flavors': flavors,
-        'strength': strength,
-        'hints': [i for i in known(args.get('hints')) if i not in exclude],
-        'like': None,
-        'source': 'llm',
     }
 
 
@@ -306,5 +227,5 @@ def rank(filters):
 
 def search_by_description(query):
     engine.ensure_loaded()
-    filters = parse_with_llm(query) or parse_locally(query)
+    filters = parse_locally(query)
     return {'filters': filters, 'similar_drinks': rank(filters)}
