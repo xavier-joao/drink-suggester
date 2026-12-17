@@ -121,7 +121,8 @@ RULES = [
     (r"ginger ale", "ginger ale"),
     (r"cream soda", "cream soda"),
     (r"cream liqueur|rumchata|amarula|baileys|irish cream", "cream liqueur"),
-    (r"\bbeer\b|lager|\bale\b(?!.*ginger)|stout|ipa\b|cider", "beer or cider"),
+    (r"cider", "cider"),
+    (r"\bbeer\b|lager|\bale\b(?!.*ginger)|stout|ipa\b", "beer"),
     # --- mixers
     (r"soda water|club soda|sparkling water|seltzer", "soda water"),
     (r"tonic", "tonic water"),
@@ -242,32 +243,51 @@ USER_ALIASES = {
     "sparkling": "sparkling wine",
     "bubbly": "sparkling wine",
     "triple": "orange liqueur",
-    "bitters": "aromatic bitters",
+    "bitters": "bitters",
     "rhum": "rum",
     "whisky": "whiskey",
-    "scotch": "scotch whisky",
-    "egg": "egg white",
+    "scotch": "whiskey",
+    "egg": "egg",
     "mint": "mint leaves",
     "lemon": "lemon juice",
     "lime": "lime juice",
     "orange": "orange juice",
     "coconut": "cream of coconut",
     "coffee": "coffee",
-    "wine": "white wine",
 }
 
-# A generic name covers its specific kinds and the other way round: "rum" in your
-# bar matches drinks calling for white or dark rum, and "white rum" matches a
-# recipe that only says "rum".
+# Kinds people rarely tell apart at home share one name, so "rum" finds drinks
+# made with aged, dark or white rum. Applied after the rules above.
+SIMPLIFY = {
+    "blanco tequila": "tequila", "reposado tequila": "tequila", "anejo tequila": "tequila",
+    "white rum": "rum", "aged rum": "rum", "dark rum": "rum", "spiced rum": "rum",
+    "overproof rum": "rum", "rhum agricole": "rum",
+    "coconut rum": "coconut liqueur",
+    "citrus vodka": "vodka", "vanilla vodka": "vodka", "fruit vodka": "vodka", "bison grass vodka": "vodka",
+    "bourbon": "whiskey", "rye whiskey": "whiskey", "scotch whisky": "whiskey",
+    "peated scotch whisky": "whiskey", "irish whiskey": "whiskey", "japanese whisky": "whiskey",
+    "tennessee whiskey": "whiskey",
+    "cognac": "brandy", "armagnac": "brandy",
+    "old tom gin": "gin", "genever": "gin",
+    "sloe gin": "sloe liqueur",
+    "fino sherry": "sherry", "amontillado sherry": "sherry", "oloroso sherry": "sherry",
+    "pedro ximenez sherry": "sherry",
+    "aromatic bitters": "bitters", "orange bitters": "bitters", "peychaud's bitters": "bitters",
+    "chocolate bitters": "bitters", "grapefruit bitters": "bitters", "celery bitters": "bitters",
+    "peach bitters": "bitters",
+    "green chartreuse": "chartreuse", "yellow chartreuse": "chartreuse",
+    "white creme de cacao": "creme de cacao", "dark creme de cacao": "creme de cacao",
+    "white creme de menthe": "creme de menthe", "green creme de menthe": "creme de menthe",
+    "lillet blanc": "lillet", "lillet rouge": "lillet",
+    "egg white": "egg", "egg yolk": "egg", "whole egg": "egg",
+    "sugar": "sugar syrup", "demerara syrup": "sugar syrup",
+    "blood orange juice": "orange juice",
+}
+
+# Generic words that cover several ingredients that stay separate.
 FAMILIES = {
-    "rum": {"rum", "white rum", "dark rum", "aged rum", "spiced rum", "overproof rum", "rhum agricole"},
-    "whiskey": {"whiskey", "bourbon", "rye whiskey", "scotch whisky", "peated scotch whisky",
-                "irish whiskey", "japanese whisky", "tennessee whiskey"},
-    "tequila": {"blanco tequila", "reposado tequila", "anejo tequila"},
-    "gin": {"gin", "old tom gin"},
-    "vodka": {"vodka", "citrus vodka", "vanilla vodka", "fruit vodka", "bison grass vodka"},
-    "brandy": {"brandy", "cognac", "armagnac"},
-    "sherry": {"sherry", "fino sherry", "amontillado sherry", "oloroso sherry", "pedro ximenez sherry"},
+    "vermouth": {"sweet vermouth", "dry vermouth", "bianco vermouth"},
+    "wine": {"red wine", "white wine", "sparkling wine"},
 }
 
 
@@ -300,11 +320,11 @@ def canonical(name):
     if not text or DROP.match(text):
         return None
     if text in USER_ALIASES:
-        return USER_ALIASES[text]
+        return SIMPLIFY.get(USER_ALIASES[text], USER_ALIASES[text])
     for pattern, standard in _COMPILED:
         if pattern.search(text):
-            return standard
-    return text
+            return SIMPLIFY.get(standard, standard)
+    return SIMPLIFY.get(text, text)
 
 
 def canonical_list(names):

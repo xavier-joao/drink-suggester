@@ -31,12 +31,11 @@ STRENGTH_WORDS = {
 # Words that point at ingredients without requiring them: they add a bonus.
 HINT_WORDS = {
     'tropical': {'pineapple juice', 'pineapple', 'passion fruit juice', 'passion fruit syrup', 'mango puree',
-                 'coconut rum', 'cream of coconut', 'guava juice', 'orgeat syrup', 'falernum'},
-    'tiki': {'pineapple juice', 'orgeat syrup', 'falernum', 'passion fruit syrup', 'dark rum', 'aged rum',
-             'allspice dram', 'overproof rum'},
-    'smoky': {'mezcal', 'peated scotch whisky'},
-    'minty': {'mint leaves', 'white creme de menthe'},
-    'chocolate': {'dark creme de cacao', 'white creme de cacao', 'chocolate bitters'},
+                 'coconut liqueur', 'cream of coconut', 'guava juice', 'orgeat syrup', 'falernum'},
+    'tiki': {'pineapple juice', 'orgeat syrup', 'falernum', 'passion fruit syrup', 'rum', 'allspice dram'},
+    'smoky': {'mezcal'},
+    'minty': {'mint leaves', 'creme de menthe'},
+    'chocolate': {'creme de cacao'},
     'berry': {'raspberries', 'strawberries', 'blackberries', 'blueberries', 'raspberry liqueur',
               'creme de cassis', 'blackberry liqueur'},
     'fizzy': {'soda water', 'sparkling wine', 'tonic water', 'ginger beer'},
@@ -51,12 +50,12 @@ STOPWORDS = set("a an and or the with something some drink drinks cocktail cockt
 # or dairy either) means a spirit-forward, strong drink.
 LONG_MIXERS = {
     'soda water', 'tonic water', 'ginger beer', 'ginger ale', 'cola', 'lemonade', 'sparkling wine',
-    'beer or cider', 'grapefruit soda', 'bitter lemon', 'cream soda', 'coconut water', 'tea',
+    'beer', 'cider', 'grapefruit soda', 'bitter lemon', 'cream soda', 'coconut water', 'tea',
     'orange juice', 'pineapple juice', 'cranberry juice', 'apple juice', 'grapefruit juice',
     'tomato juice', 'pomegranate juice', 'passion fruit juice', 'pear juice', 'mandarin juice',
-    'guava juice', 'blood orange juice',
+    'guava juice',
 }
-SOFTENERS = {'lemon juice', 'lime juice', 'cream', 'egg white', 'egg yolk', 'whole egg',
+SOFTENERS = {'lemon juice', 'lime juice', 'cream', 'egg',
              'cream of coconut', 'coconut milk', 'ice cream', 'milk', 'coffee'}
 
 
