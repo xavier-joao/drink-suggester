@@ -176,6 +176,18 @@ RULES = [
     (r"passion ?fruit liqueur|passoa", "passion fruit liqueur"),
     (r"ginger liqueur|domaine de canton", "ginger liqueur"),
     (r"pisco", "pisco"),
+    # --- bottled brands that are just a base spirit, beer, wine or vermouth
+    (r"appleton|havana club|bacardi|captain morgan|mount gay|plantation|diplomatico|el dorado|brugal|flor de ca[nñ]a|zacapa", "rum"),
+    (r"novo fogo|leblon|ypioca|sagatiba", "cachaca"),
+    (r"knob creek|old forester|woodford|maker'?s mark|buffalo trace|wild turkey|jim beam|red stag|four roses|bulleit|jack daniel|monkey shoulder|glenfiddich|glenmorangie|macallan|chivas", "whiskey"),
+    (r"gordon'?s|tanqueray|beefeater|bombay|hendrick'?s|plymouth|sipsmith|monkey 47|roku", "gin"),
+    (r"ketel one|grey goose|absolut|smirnoff|belvedere|stolichnaya|finlandia|ciroc", "vodka"),
+    (r"remy martin|hennessy|courvoisier|martell|cardenal mendoza|torres 10|fundador", "brandy"),
+    (r"arette|olmeca|patr[oó]n|jose cuervo|don julio|herradura|espol[oó]n|altos", "tequila"),
+    (r"corona|erdinger|budvar|budweiser|heineken|weisbier|porter|pilsner|peroni|guinness|picon biere", "beer"),
+    (r"mo[eë]t\b|\basti\b|spumante|veuve|bollinger", "sparkling wine"),
+    (r"vermut|martini (rosato|rubino|ambrato|fiero)|^ambrato$|^rubino$|chamberyzette", "sweet vermouth"),
+    (r"^thym$", "thyme"),
     # --- base spirits
     (r"genever|jenever", "genever"),
     (r"old tom", "old tom gin"),
